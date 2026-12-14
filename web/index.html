@@ -1,0 +1,170 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>كاشير المطعم</title>
+<link rel="manifest" href="manifest.webmanifest">
+<meta name="theme-color" content="#0f6b52">
+<link rel="apple-touch-icon" href="icon-192.png">
+<meta name="claude:search" content="نظام نقطة بيع (POS) للمطاعم بالعربي. تختار الأصناف، تعمل الفاتورة بالضريبة والخدمة، تحصّل كاش أو فيزا، وتتابع مبيعات اليوم وتعدّل المنيو.">
+<link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;600;800&display=swap" rel="stylesheet">
+<style>
+:root{--bg:#e9eee9;--card:#fff;--ink:#17261f;--mute:#5d6e65;--line:#cfd9d1;--go:#0f6b52;--on:#fff;--bad:#b5321c}
+@media(prefers-color-scheme:dark){:root:not([data-theme=light]){color-scheme:dark;--bg:#101815;--card:#1a2621;--ink:#e8efea;--mute:#9db0a5;--line:#31433a;--go:#4cc29c;--on:#08150f;--bad:#ff8a73}}
+:root[data-theme=dark]{color-scheme:dark;--bg:#101815;--card:#1a2621;--ink:#e8efea;--mute:#9db0a5;--line:#31433a;--go:#4cc29c;--on:#08150f;--bad:#ff8a73}
+:root{box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+*{box-sizing:inherit}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 Cairo,Tahoma,sans-serif}
+main{max-width:1100px;margin:auto;padding:12px}
+button,input,select{font:inherit;color:inherit;border:1px solid var(--line);background:var(--card);border-radius:8px;padding:8px 12px}
+button{cursor:pointer}button:disabled{opacity:.45}
+.on,.go{background:var(--go);color:var(--on);border-color:var(--go)}
+.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:10px}
+.pos{display:grid;gap:14px;grid-template-columns:1fr 360px}
+@media(max-width:760px){.pos{grid-template-columns:1fr}}
+.grid{display:grid;gap:8px;grid-template-columns:repeat(auto-fill,minmax(130px,1fr))}
+.item{min-height:90px;text-align:start;font-weight:600;display:flex;flex-direction:column;justify-content:space-between}
+.item b{color:var(--go);font-size:1.15rem}
+.ticket{background:var(--card);padding:14px 14px 22px;align-self:start;-webkit-mask:conic-gradient(from -45deg at bottom,#0000,#000 1deg 89deg,#0000 90deg) 50%/16px 100%;mask:conic-gradient(from -45deg at bottom,#0000,#000 1deg 89deg,#0000 90deg) 50%/16px 100%}
+.line{display:flex;justify-content:space-between;gap:8px;align-items:center;padding:6px 0;border-bottom:1px dashed var(--line)}
+.line button{padding:0 11px}
+.total{font-size:1.6rem;font-weight:800}
+.mute{color:var(--mute)}.bad{color:var(--bad)}
+input{min-width:0;width:100%}
+.row input{width:auto;flex:1}
+label{display:flex;gap:5px;align-items:center}label input{width:auto}
+</style>
+</head>
+<body>
+<main>
+<nav class="row" id="nav"></nav>
+<div id="msg" class="bad" role="status"></div>
+<div id="view"></div>
+</main>
+<script>
+const $=s=>document.querySelector(s);
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
+const money=n=>(+n||0).toFixed(2)+' ج.م';
+let menu=[['برجر لحمة',150,'ساندوتشات'],['برجر فراخ',130,'ساندوتشات'],['شاورما فراخ',90,'ساندوتشات'],['بيتزا مارجريتا',140,'بيتزا'],['بيتزا ميكس جبن',180,'بيتزا'],['نص فرخة مشوية',190,'وجبات'],['كيلو كفتة',480,'وجبات'],['بطاطس',45,'إضافات'],['سلطة',30,'إضافات'],['بيبسي',25,'مشروبات'],['مية',10,'مشروبات'],['عصير مانجا',55,'مشروبات']].map(([n,p,c],i)=>({id:'m'+i,n,p,c}));
+let cart={},orders=[],tab='sale',cat='الكل',type='صالة',table='',pay='كاش',paid='',vat=true,svc=true,last=null,db=null,menuReady=false,busy=false,armed='';
+
+const local=(k,v)=>{try{if(v===undefined)return JSON.parse(localStorage.getItem(k));localStorage.setItem(k,JSON.stringify(v))}catch(e){return null}};
+const say=t=>{$('#msg').textContent=t};
+
+function calc(){
+  const lines=Object.entries(cart).map(([id,q])=>({...menu.find(m=>m.id===id),q})).filter(l=>l.n);
+  const sub=lines.reduce((a,l)=>a+l.p*l.q,0);
+  const s=svc&&type==='صالة'?sub*.12:0;
+  const t=vat?(sub+s)*.14:0;
+  return{lines,sub,s,t,total:Math.round((sub+s+t)*100)/100};
+}
+const today=()=>orders.filter(o=>new Date(o.ts).toDateString()===new Date().toDateString());
+const chips=(list,cur,act)=>list.map(x=>`<button data-a="${act}" data-v="${esc(x)}" class="${x===cur?'on':''}">${esc(x)}</button>`).join('');
+
+function receipt(o){
+  return `<h3>فاتورة رقم ${esc(o.no)}</h3><div class="mute">${esc(new Date(o.ts).toLocaleString('ar-EG'))}<br>${esc(o.type)} ${o.table?'ترابيزة '+esc(o.table):''}</div>`+
+  o.lines.map(l=>`<div class="line"><span>${esc(l.q)} × ${esc(l.n)}</span><span>${money(l.p*l.q)}</span></div>`).join('')+
+  `<div>خدمة: ${money(o.s)}<br>ضريبة: ${money(o.t)}</div><div class="total">${money(o.total)}</div><div>${esc(o.pay)}${o.pay==='كاش'?' — الباقي '+money(o.change):''}</div><button class="go" data-a="new">طلب جديد</button>`;
+}
+
+function sale(){
+  const c=calc(),cats=['الكل',...new Set(menu.map(m=>m.c))];
+  const items=menu.filter(m=>cat==='الكل'||m.c===cat).map(m=>`<button class="item" data-a="add" data-v="${esc(m.id)}"><span>${esc(m.n)}</span><b>${money(m.p)}</b></button>`).join('');
+  const ticket=last?receipt(last):
+  `<div class="row">${chips(['صالة','تيك أواي','دليفري'],type,'type')}</div>`+
+  (type==='صالة'?`<input id="table" placeholder="رقم الترابيزة" inputmode="numeric" value="${esc(table)}">`:'')+
+  (c.lines.length?c.lines.map(l=>`<div class="line"><span>${esc(l.n)}<br><small class="mute">${money(l.p*l.q)}</small></span><span><button data-a="add" data-v="${esc(l.id)}" aria-label="زوّد">+</button> ${l.q} <button data-a="sub" data-v="${esc(l.id)}" aria-label="قلّل">−</button></span></div>`).join(''):'<p class="mute">دوس على صنف علشان تضيفه للطلب.</p>')+
+  `<div class="row"><label><input type="checkbox" id="vat" ${vat?'checked':''}>ضريبة 14%</label><label><input type="checkbox" id="svc" ${svc?'checked':''}>خدمة 12% (صالة)</label></div>
+  <div class="mute">الأصناف ${money(c.sub)} · خدمة ${money(c.s)} · ضريبة ${money(c.t)}</div><div class="total">${money(c.total)}</div>
+  <div class="row">${chips(['كاش','فيزا'],pay,'pay')}</div>`+
+  (pay==='كاش'?`<input id="paid" inputmode="decimal" placeholder="المبلغ المدفوع (سيبه فاضي لو بالظبط)" value="${esc(paid)}">`:'')+
+  `<div class="row"><button class="go" data-a="done" ${c.lines.length&&!busy?'':'disabled'}>تحصيل وحفظ</button><button data-a="clear">مسح الطلب</button></div>`;
+  return `<div class="pos"><section><div class="row">${chips(cats,cat,'cat')}</div><div class="grid">${items}</div></section><aside class="ticket">${ticket}</aside></div>`;
+}
+
+function report(){
+  const d=today(),sum=a=>a.reduce((x,o)=>x+o.total,0),best={};
+  d.forEach(o=>o.lines.forEach(l=>best[l.n]=(best[l.n]||0)+l.q));
+  return `<div class="ticket"><div class="mute">مبيعات النهارده</div><div class="total">${money(sum(d))}</div><div>${d.length} طلب · كاش ${money(sum(d.filter(o=>o.pay==='كاش')))} · فيزا ${money(sum(d.filter(o=>o.pay==='فيزا')))}</div>
+  <h3>الأكثر مبيعًا</h3>${Object.entries(best).sort((a,b)=>b[1]-a[1]).slice(0,5).map(([n,q])=>`<div class="line"><span>${esc(n)}</span><span>${q}</span></div>`).join('')||'<p class="mute">لسه مفيش مبيعات.</p>'}
+  <h3>الفواتير</h3>${d.map(o=>`<div class="line"><span>#${esc(o.no)} ${esc(o.type)} ${esc(o.table)}</span><span>${money(o.total)}</span></div>`).join('')}</div>`;
+}
+
+function editor(){
+  return `<div class="row"><input id="n" placeholder="اسم الصنف"><input id="p" placeholder="السعر" inputmode="decimal"><input id="c" placeholder="القسم"><button class="go" data-a="addItem">إضافة الصنف</button></div>`+
+  menu.map(m=>`<div class="line"><span>${esc(m.n)} <small class="mute">${esc(m.c)}</small></span><span>${money(m.p)} <button data-a="del" data-v="${esc(m.id)}">${armed===m.id?'تأكيد المسح':'مسح'}</button></span></div>`).join('');
+}
+
+function draw(){
+  const f=document.activeElement?.id,keep={};
+  ['n','p','c'].forEach(i=>keep[i]=$('#'+i)?.value);
+  $('#nav').innerHTML=[['sale','البيع'],['report','التقرير'],['menu','المنيو']].map(([k,t])=>`<button data-a="tab" data-v="${k}" class="${tab===k?'on':''}">${t}</button>`).join('');
+  $('#view').innerHTML=tab==='sale'?sale():tab==='report'?report():editor();
+  ['n','p','c'].forEach(i=>{if($('#'+i)&&keep[i])$('#'+i).value=keep[i]});
+  if(f)$('#'+f)?.focus();
+}
+
+async function saveMenu(next){
+  if(!menuReady){say('المنيو لسه بيحمّل، جرّب تاني بعد لحظة.');return}
+  try{
+    if(db)await db.doc('pos/menu').set({items:next});else local('menu',next);
+    menu=next;say('');
+  }catch(e){say('المنيو ما اتحفظش. جرّب تاني.')}
+  draw();
+}
+
+async function checkout(){
+  const c=calc(),got=paid===''?c.total:Number(paid);
+  if(pay==='كاش'&&!(got>=c.total)){say('المبلغ المدفوع أقل من الإجمالي.');return}
+  const o={ts:Date.now(),no:today().length+1,type,table:type==='صالة'?table:'',pay,lines:c.lines.map(({n,p,q})=>({n,p,q})),s:c.s,t:c.t,total:c.total,change:pay==='كاش'?got-c.total:0};
+  busy=true;draw();
+  try{
+    if(db)await db.doc('orders/o'+o.ts+Math.random().toString(36).slice(2,6)).set(o);
+    else{orders=[o,...orders];local('orders',orders)}
+    last=o;cart={};paid='';table='';say('');
+  }catch(e){say('الفاتورة ما اتحفظتش. دوس تحصيل تاني.')}
+  busy=false;draw();
+}
+
+document.addEventListener('click',e=>{
+  const b=e.target.closest('[data-a]');if(!b)return;
+  const a=b.dataset.a,v=b.dataset.v;
+  if(a!=='del')armed='';
+  if(a==='tab')tab=v;
+  if(a==='cat')cat=v;
+  if(a==='type')type=v;
+  if(a==='pay')pay=v;
+  if(a==='add'){cart[v]=(cart[v]||0)+1;last=null}
+  if(a==='sub'&&--cart[v]<1)delete cart[v];
+  if(a==='clear'){cart={};paid=''}
+  if(a==='new')last=null;
+  if(a==='done')return checkout();
+  if(a==='del'){if(armed===v){armed='';return saveMenu(menu.filter(m=>m.id!==v))}armed=v}
+  if(a==='addItem'){
+    const n=$('#n').value.trim(),p=Number($('#p').value),c=$('#c').value.trim()||'أخرى';
+    if(!n||!(p>0)){say('اكتب اسم الصنف وسعر أكبر من صفر.');return}
+    $('#n').value=$('#p').value='';
+    return saveMenu([...menu,{id:'m'+Date.now(),n,p,c}]);
+  }
+  draw();
+});
+document.addEventListener('input',e=>{const t=e.target;if(t.id==='table')table=t.value;if(t.id==='paid')paid=t.value});
+document.addEventListener('change',e=>{const t=e.target;if(t.id==='vat'){vat=t.checked;draw()}if(t.id==='svc'){svc=t.checked;draw()}});
+
+if('serviceWorker' in navigator&&location.protocol==='https:')navigator.serviceWorker.register('sw.js');
+draw();
+(async()=>{
+  try{db=window.claude?await claude.use('db'):null}catch(e){db=null}
+  if(!db){menu=local('menu')||menu;orders=local('orders')||[];menuReady=true;draw();return}
+  const fail=()=>say('تعذّر تحميل البيانات. اتأكد من النت وافتح الصفحة تاني.');
+  db.doc('pos/menu').onSnapshot(s=>{
+    if(s.exists){menu=[...s.data().items];menuReady=true}
+    else if(!s.metadata?.fromCache)menuReady=true;
+    draw();
+  },fail);
+  db.collection('orders').orderBy('ts','desc').limit(1000).onSnapshot(s=>{orders=s.docs.map(d=>d.data());draw()},fail);
+})();
+</script>
+</body>
+</html>
