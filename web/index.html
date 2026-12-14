@@ -59,12 +59,13 @@ function calc(){
   const t=vat?(sub+s)*.14:0;
   return{lines,sub,s,t,total:Math.round((sub+s+t)*100)/100};
 }
-const today=()=>orders.filter(o=>new Date(o.ts).toDateString()===new Date().toDateString());
+const today=()=>orders.filter(o=>new Date(o.ts).toDateString()===new Date().toDateString()&&(o.branch||'')===myBranch());
 const chips=(list,cur,act)=>list.map(x=>`<button data-a="${act}" data-v="${esc(x)}" class="${x===cur?'on':''}">${esc(x)}</button>`).join('');
 
 function receipt(o){
   return `<h3>فاتورة رقم ${esc(o.no)}</h3><div class="mute">${esc(new Date(o.ts).toLocaleString('ar-EG'))}<br>${esc(o.type)} ${o.table?'ترابيزة '+esc(o.table):''}</div>`+
   o.lines.map(l=>`<div class="line"><span>${esc(l.q)} × ${esc(l.n)}</span><span>${money(l.p*l.q)}</span></div>`).join('')+
+  (o.cust?`<div>${esc(o.cust.name)} · <span dir="ltr">${esc(o.cust.phone)}</span><br>${esc(o.cust.address)} — ${mapLink(o.cust.address)}</div>`:'')+
   `<div>خدمة: ${money(o.s)}<br>ضريبة: ${money(o.t)}</div><div class="total">${money(o.total)}</div><div>${esc(o.pay)}${o.pay==='كاش'?' — الباقي '+money(o.change):''}</div><button class="go" data-a="new">طلب جديد</button>`;
 }
 
@@ -72,23 +73,35 @@ function sale(){
   const c=calc(),cats=['الكل',...new Set(menu.map(m=>m.c))];
   const items=menu.filter(m=>cat==='الكل'||m.c===cat).map(m=>`<button class="item" data-a="add" data-v="${esc(m.id)}"><span>${esc(m.n)}</span><b>${money(m.p)}</b></button>`).join('');
   const ticket=last?receipt(last):
+  (session?.role==='admin'&&branches.length?`<select id="branch">${opts(branches,myBranch())}</select>`:myBranch()?`<div class="mute">فرع ${esc(myBranch())}</div>`:'')+
   `<div class="row">${chips(['صالة','تيك أواي','دليفري'],type,'type')}</div>`+
+  (type==='دليفري'?delivery():'')+
   (type==='صالة'?`<input id="table" placeholder="رقم الترابيزة" inputmode="numeric" value="${esc(table)}">`:'')+
   (c.lines.length?c.lines.map(l=>`<div class="line"><span>${esc(l.n)}<br><small class="mute">${money(l.p*l.q)}</small></span><span><button data-a="add" data-v="${esc(l.id)}" aria-label="زوّد">+</button> ${l.q} <button data-a="sub" data-v="${esc(l.id)}" aria-label="قلّل">−</button></span></div>`).join(''):'<p class="mute">دوس على صنف علشان تضيفه للطلب.</p>')+
-  `<div class="row"><label><input type="checkbox" id="vat" ${vat?'checked':''}>ضريبة 14%</label><label><input type="checkbox" id="svc" ${svc?'checked':''}>خدمة 12% (صالة)</label></div>
-  <div class="mute">الأصناف ${money(c.sub)} · خدمة ${money(c.s)} · ضريبة ${money(c.t)}</div><div class="total">${money(c.total)}</div>
-  <div class="row">${chips(['كاش','فيزا'],pay,'pay')}</div>`+
+  (can('tax')?`<div class="row"><label><input type="checkbox" id="vat" ${vat?'checked':''}>ضريبة 14%</label><label><input type="checkbox" id="svc" ${svc?'checked':''}>خدمة 12% (صالة)</label></div>`:'')+
+  `<div class="mute">الأصناف ${money(c.sub)} · خدمة ${money(c.s)} · ضريبة ${money(c.t)}</div><div class="total">${money(c.total)}</div>
+  <div class="row">${chips(PAYS,pay,'pay')}</div>`+
   (pay==='كاش'?`<input id="paid" inputmode="decimal" placeholder="المبلغ المدفوع (سيبه فاضي لو بالظبط)" value="${esc(paid)}">`:'')+
   `<div class="row"><button class="go" data-a="done" ${c.lines.length&&!busy?'':'disabled'}>تحصيل وحفظ</button><button data-a="clear">مسح الطلب</button></div>`;
   return `<div class="pos"><section><div class="row">${chips(cats,cat,'cat')}</div><div class="grid">${items}</div></section><aside class="ticket">${ticket}</aside></div>`;
 }
 
 function report(){
-  const d=today(),sum=a=>a.reduce((x,o)=>x+o.total,0),best={};
-  d.forEach(o=>o.lines.forEach(l=>best[l.n]=(best[l.n]||0)+l.q));
-  return `<div class="ticket"><div class="mute">مبيعات النهارده</div><div class="total">${money(sum(d))}</div><div>${d.length} طلب · كاش ${money(sum(d.filter(o=>o.pay==='كاش')))} · فيزا ${money(sum(d.filter(o=>o.pay==='فيزا')))}</div>
-  <h3>الأكثر مبيعًا</h3>${Object.entries(best).sort((a,b)=>b[1]-a[1]).slice(0,5).map(([n,q])=>`<div class="line"><span>${esc(n)}</span><span>${q}</span></div>`).join('')||'<p class="mute">لسه مفيش مبيعات.</p>'}
-  <h3>الفواتير</h3>${d.map(o=>`<div class="line"><span>#${esc(o.no)} ${esc(o.type)} ${esc(o.table)} ${esc(o.by||'')}</span><span>${money(o.total)}</span></div>`).join('')}</div>`;
+  const day=new Date();day.setHours(0,0,0,0);
+  const back=n=>{const x=new Date(day);x.setDate(x.getDate()-n);return x.getTime()};
+  const [from,to]={'النهارده':[back(0),Infinity],'امبارح':[back(1),back(0)],'7 أيام':[back(6),Infinity],'الشهر':[new Date(day.getFullYear(),day.getMonth(),1).getTime(),Infinity]}[period];
+  const br=session?.role==='admin'?rb:db?'الكل':myBranch();
+  const d=orders.filter(o=>o.ts>=from&&o.ts<to&&(br==='الكل'||(o.branch||'')===br));
+  const sum=(a,k='total')=>a.reduce((x,o)=>x+(o[k]||0),0);
+  const row=(n,v)=>`<div class="line"><span>${esc(n)}</span><span>${v}</span></div>`;
+  const group=(title,key)=>{const g={};d.forEach(o=>(g[key(o)]=g[key(o)]||[]).push(o));return `<h3>${title}</h3>`+Object.entries(g).sort((a,b)=>sum(b[1])-sum(a[1])).map(([n,a])=>row(n,`${a.length} طلب · ${money(sum(a))}`)).join('')};
+  const items={};d.forEach(o=>o.lines.forEach(l=>{const i=items[l.n]=items[l.n]||[0,0];i[0]+=l.q;i[1]+=l.q*l.p}));
+  return `<div class="ticket"><div class="row">${chips(['النهارده','امبارح','7 أيام','الشهر'],period,'period')}${session?.role==='admin'?`<select id="rb">${opts(['الكل',...branches],rb)}</select>`:''}</div>
+  <div class="mute">إجمالي المبيعات</div><div class="total">${money(sum(d))}</div>`+
+  row('عدد الطلبات',d.length)+row('متوسط الفاتورة',money(d.length?sum(d)/d.length:0))+row('الخدمة',money(sum(d,'s')))+row('الضريبة',money(sum(d,'t')))+
+  group('طرق الدفع',o=>o.pay)+group('نوع الطلب',o=>o.type)+(session?.role==='admin'?group('الفروع',o=>o.branch||'بدون فرع'):'')+group('الموظفين',o=>o.by||'غير معروف')+
+  `<h3>الأصناف</h3>`+Object.entries(items).sort((a,b)=>b[1][1]-a[1][1]).map(([n,[q,v]])=>row(n,`${q} · ${money(v)}`)).join('')+
+  `<h3>آخر الفواتير</h3>`+d.slice(0,100).map(o=>row(`#${o.no} ${new Date(o.ts).toLocaleString('ar-EG')} ${o.branch||''} ${o.by||''} ${o.pay}${o.cust?' — '+o.cust.name+' '+o.cust.phone+' '+o.cust.address:''}`,money(o.total))).join('')+'</div>';
 }
 
 function editor(){
@@ -97,19 +110,42 @@ function editor(){
 }
 
 function draw(){
-  const f=document.activeElement?.id,keep={};
-  ['n','p','c','url','le','lp','lk','en'].forEach(i=>keep[i]=$('#'+i)?.value);
+  const f=document.activeElement?.id,pos=document.activeElement?.selectionStart,keep={};
+  ['n','p','c','url','le','lp','lk','en','bn'].forEach(i=>keep[i]=$('#'+i)?.value);
   if(!db&&!session){$('#nav').innerHTML='';$('#view').innerHTML=login();['url','le','lp','lk'].forEach(i=>{if($('#'+i)&&keep[i])$('#'+i).value=keep[i]});if(f)$('#'+f)?.focus();return}
-  $('#nav').innerHTML=(admin()?[['sale','البيع'],['report','التقرير'],['menu','المنيو'],...(db?[]:[['staff','الموظفين']])]:[['sale','البيع']]).map(([k,t])=>`<button data-a="tab" data-v="${k}" class="${tab===k?'on':''}">${t}</button>`).join('')+(db?'':`<button data-a="logout">خروج (${esc(session.name)})</button><small class="mute">${esc(state)}</small>`);
+  const tabs=[['sale','البيع'],...(can('report')?[['report','التقرير']]:[]),...(can('menu')?[['menu','المنيو']]:[]),...(admin()&&!db?[['staff','الموظفين والفروع']]:[])];
+  if(!tabs.some(t=>t[0]===tab))tab='sale';
+  $('#nav').innerHTML=tabs.map(([k,t])=>`<button data-a="tab" data-v="${k}" class="${tab===k?'on':''}">${t}</button>`).join('')+(db?'':`<button data-a="logout">خروج (${esc(session.name)})</button><small class="mute">${esc(state)}</small>`);
   $('#view').innerHTML=tab==='sale'?sale():tab==='report'?report():tab==='staff'?staffView():editor();
-  ['n','p','c','url','le','lp','lk','en'].forEach(i=>{if($('#'+i)&&keep[i])$('#'+i).value=keep[i]});
-  if(f)$('#'+f)?.focus();
+  ['n','p','c','url','le','lp','lk','en','bn'].forEach(i=>{if($('#'+i)&&keep[i])$('#'+i).value=keep[i]});
+  if(f){const x=$('#'+f);x?.focus();try{x.setSelectionRange(pos,pos)}catch(e){}}
 }
 
-let syncing=false,state='',session=local('session'),staff=[],setup=false;
+let syncing=false,state='',session=local('session'),staff=[],setup=false,branches=local('branches')||[],period='النهارده',rb='الكل',customers=local('customers')||[],cu={phone:'',name:'',address:''};
+const PAYS=['كاش','فيزا','فودافون كاش','انستا باي'];
+const digits=s=>String(s).replace(/[٠-٩]/g,d=>'٠١٢٣٤٥٦٧٨٩'.indexOf(d)).replace(/\D/g,'');
+function customer(phone){
+  if(phone.length<8)return null;
+  const base=customers.find(c=>c.phone===phone);
+  let name=base?.name||'',list=[...(base?.addresses||[])];
+  orders.filter(o=>o.cust?.phone===phone&&(db||!o.sync)).sort((a,b)=>a.ts-b.ts).forEach(o=>{name=o.cust.name;list=[...list.filter(x=>x!==o.cust.address),o.cust.address]});
+  return list.length?{name,list:list.reverse()}:null;
+}
+function addrs(){
+  const c=customer(cu.phone);
+  if(!c)return cu.phone.length>=11?'<div class="mute">عميل جديد</div>':'';
+  return '<div class="mute">عناوين العميل المسجلة:</div><div class="row">'+c.list.map((x,i)=>`<button data-a="addr" data-v="${i}" class="${x===cu.address?'on':''}">${esc(x)}</button>`).join('')+'<button data-a="newAddr">+ مكان جديد</button></div>';
+}
+const mapLink=a=>{const u=String(a).match(/https?:\/\/\S+/);return `<a target="_blank" rel="noopener" href="${esc(u?u[0]:'https://www.google.com/maps/search/?api=1&query='+encodeURIComponent(a))}">الخريطة</a>`};
+const delivery=()=>`<input id="cphone" type="tel" placeholder="رقم العميل" value="${esc(cu.phone)}" style="margin-bottom:8px"><input id="cname" placeholder="اسم العميل" value="${esc(cu.name)}" style="margin-bottom:8px"><input id="caddr" placeholder="العنوان أو لينك الموقع" value="${esc(cu.address)}" style="margin-bottom:8px"><div id="addrs">${addrs()}</div>`;
 const admin=()=>db||session?.role==='admin';
+const can=x=>admin()||(session?.perms||[]).includes(x);
+const myBranch=()=>db?'':session?.role==='admin'?(branches.includes(local('branch'))?local('branch'):branches[0]||''):session?.branch||'';
+const PERMS={report:'التقرير',menu:'تعديل المنيو',tax:'إلغاء الضريبة والخدمة'};
+const opts=(list,cur)=>list.map(x=>`<option value="${esc(x)}" ${x===cur?'selected':''}>${esc(x||'بدون فرع')}</option>`).join('');
+const checks=(cur,u)=>Object.entries(PERMS).map(([k,t])=>`<label><input type="checkbox" data-perm="${k}" ${u?`data-u="${esc(u)}"`:''} ${cur.includes(k)?'checked':''}>${t}</label>`).join('');
 const base=()=>(local('url')||'').replace(/\/+$/,'');
-function logout(msg){session=null;local('session',null);staff=[];cart={};last=null;tab='sale';draw();say(msg||'')}
+function logout(msg){session=null;local('session',null);staff=[];cart={};cu={phone:'',name:'',address:''};vat=svc=true;rb='الكل';last=null;tab='sale';draw();say(msg||'')}
 async function api(path,body){
   if(!base()&&location.protocol==='file:')throw new Error('اكتب رابط الموقع');
   let res;
@@ -129,7 +165,7 @@ async function auth(){
   }catch(e){session=null;say(e.message)}
 }
 async function team(action,data){
-  try{staff=(await api('auth',{action,...data})).users;say('');if(action==='add')['en','le','lp'].forEach(i=>{if($('#'+i))$('#'+i).value=''})}catch(e){say(e.message)}
+  try{const d=await api('auth',{action,...data});staff=d.users;branches=d.branches;if(action==='addBranch'&&$('#bn'))$('#bn').value='';local('branches',branches);say('');if(action==='add')['en','le','lp'].forEach(i=>{if($('#'+i))$('#'+i).value=''})}catch(e){say(e.message)}
   draw();
 }
 const input=(id,ph,type='text')=>`<input id="${id}" type="${type}" placeholder="${ph}" style="width:100%;margin-bottom:8px">`;
@@ -137,21 +173,26 @@ const login=()=>`<div class="ticket" style="max-width:360px;margin:auto"><h3>${s
   (location.protocol==='file:'?`<input id="url" dir="ltr" placeholder="رابط الموقع" value="${esc(base())}" style="margin-bottom:8px">`:'')+
   input('le','الإيميل','email')+input('lp','الباسورد','password')+(setup?input('lk','مفتاح POS_KEY','password'):'')+
   `<div class="row"><button class="go" data-a="login">${setup?'إنشاء ودخول':'دخول'}</button><button data-a="setup">${setup?'رجوع':'إعداد المدير'}</button></div></div>`;
-const staffView=()=>`<div style="max-width:420px">`+input('en','اسم الموظف')+input('le','الإيميل','email')+input('lp','الباسورد (8 حروف على الأقل)','password')+`<button class="go" data-a="addUser">إضافة موظف</button></div>`+
-  staff.map(u=>`<div class="line"><span>${esc(u.name)} <small class="mute">${esc(u.email)}</small></span>${u.role==='admin'?'<span>مدير</span>':`<button data-a="removeUser" data-v="${esc(u.email)}">${armed===u.email?'تأكيد المسح':'مسح'}</button>`}</div>`).join('');
+const staffView=()=>`<div style="max-width:520px"><h3>الفروع</h3><div class="row"><input id="bn" placeholder="اسم الفرع"><button class="go" data-a="addBranch">إضافة فرع</button></div>`+
+  branches.map(x=>`<div class="line"><span>${esc(x)}</span><button data-a="removeBranch" data-v="${esc(x)}">${armed===x?'تأكيد المسح':'مسح'}</button></div>`).join('')+
+  `<h3>موظف جديد</h3>`+input('en','اسم الموظف')+input('le','الإيميل','email')+input('lp','الباسورد (8 حروف على الأقل)','password')+
+  `<div class="row">الفرع <select id="eb">${opts(['',...branches],'')}</select></div><div class="row">${checks([])}</div><button class="go" data-a="addUser">إضافة موظف</button><h3>الموظفين</h3>`+
+  staff.map(u=>`<div class="line" style="flex-wrap:wrap"><span>${esc(u.name)} <small class="mute">${esc(u.email)}</small></span>`+(u.role==='admin'?'<span>مدير</span>':
+  `<button data-a="removeUser" data-v="${esc(u.email)}">${armed===u.email?'تأكيد المسح':'مسح'}</button><div class="row" style="width:100%"><select data-u="${esc(u.email)}">${opts(['',...branches],u.branch)}</select>${checks(u.perms,u.email)}</div>`)+'</div>').join('')+'</div>';
 async function sync(){
   if(db||syncing||!session)return;
   syncing=true;
   try{
-    const ts=admin()?local('menuTs')||0:0;
+    const ts=can('menu')?local('menuTs')||0:0;
     const d=await api('sync',{orders:orders.filter(o=>!o.sync).slice(0,100).map((o,i)=>(o.id=o.id||'o'+o.ts+'-'+i,o)),menu:ts?{ts,items:menu}:null});
+    session={...session,...d.me};local('session',session);branches=d.branches;local('branches',branches);
     const got=new Set(d.orders.map(o=>o.id));
     orders=[...d.orders.map(o=>({...o,sync:true})),...orders.filter(o=>!o.sync&&!got.has(o.id))].sort((a,b)=>b.ts-a.ts);
-    local('orders',orders);
-    if(d.menu&&(!admin()||d.menu.ts>=ts)){menu=d.menu.items;local('menu',menu);local('menuTs',d.menu.ts)}
+    local('orders',orders);customers=d.customers;local('customers',customers);
+    if(d.menu&&(!can('menu')||d.menu.ts>=ts)){menu=d.menu.items;local('menu',menu);local('menuTs',d.menu.ts)}
     state='آخر مزامنة '+new Date().toLocaleTimeString('ar-EG');
   }catch(e){state='المزامنة فشلت: '+e.message}
-  syncing=false;if(session)draw();
+  syncing=false;if(session&&tab!=='staff')draw();
 }
 
 async function saveMenu(next){
@@ -165,13 +206,15 @@ async function saveMenu(next){
 
 async function checkout(){
   const c=calc(),got=paid===''?c.total:Number(paid);
+  const cust=type==='دليفري'?{phone:cu.phone,name:cu.name.trim(),address:cu.address.trim()}:null;
+  if(cust&&(cust.phone.length<8||!cust.name||!cust.address)){say('اكتب رقم العميل واسمه وعنوانه.');return}
   if(pay==='كاش'&&!(got>=c.total)){say('المبلغ المدفوع أقل من الإجمالي.');return}
-  const o={by:session?.name||'',id:'o'+Date.now()+Math.random().toString(36).slice(2,8),ts:Date.now(),no:today().length+1,type,table:type==='صالة'?table:'',pay,lines:c.lines.map(({n,p,q})=>({n,p,q})),s:c.s,t:c.t,total:c.total,change:pay==='كاش'?got-c.total:0};
+  const o={cust,branch:myBranch(),by:session?.name||'',id:'o'+Date.now()+Math.random().toString(36).slice(2,8),ts:Date.now(),no:today().length+1,type,table:type==='صالة'?table:'',pay,lines:c.lines.map(({n,p,q})=>({n,p,q})),s:c.s,t:c.t,total:c.total,change:pay==='كاش'?got-c.total:0};
   busy=true;draw();
   try{
     if(db)await db.doc('orders/o'+o.ts+Math.random().toString(36).slice(2,6)).set(o);
     else{orders=[o,...orders];local('orders',orders);sync()}
-    last=o;cart={};paid='';table='';say('');
+    last=o;cu={phone:'',name:'',address:''};cart={};paid='';table='';say('');
   }catch(e){say('الفاتورة ما اتحفظتش. دوس تحصيل تاني.')}
   busy=false;draw();
 }
@@ -179,20 +222,25 @@ async function checkout(){
 document.addEventListener('click',e=>{
   const b=e.target.closest('[data-a]');if(!b)return;
   const a=b.dataset.a,v=b.dataset.v;
-  if(a!=='del'&&a!=='removeUser')armed='';
+  if(a!=='del'&&a!=='removeUser'&&a!=='removeBranch')armed='';
   if(a==='tab')tab=v;
   if(a==='cat')cat=v;
   if(a==='type')type=v;
   if(a==='pay')pay=v;
   if(a==='add'){cart[v]=(cart[v]||0)+1;last=null}
   if(a==='sub'&&--cart[v]<1)delete cart[v];
-  if(a==='clear'){cart={};paid=''}
+  if(a==='clear'){cart={};paid='';cu={phone:'',name:'',address:''}}
+  if(a==='addr'){cu.address=customer(cu.phone).list[v]}
+  if(a==='newAddr'){cu.address='';draw();$('#caddr').focus();return}
   if(a==='new')last=null;
   if(a==='login')return auth();
   if(a==='setup'){setup=!setup;say('')}
   if(a==='logout')return logout();
+  if(a==='period')period=v;
+  if(a==='addBranch')return team('addBranch',{branchName:$('#bn').value});
+  if(a==='removeBranch'){if(armed===v){armed='';return team('removeBranch',{branchName:v})}armed=v}
   if(a==='tab'&&v==='staff')team('list');
-  if(a==='addUser')return team('add',{name:$('#en').value.trim(),email:$('#le').value,password:$('#lp').value});
+  if(a==='addUser')return team('add',{name:$('#en').value.trim(),email:$('#le').value,password:$('#lp').value,branch:$('#eb').value,perms:[...document.querySelectorAll('[data-perm]:not([data-u])')].filter(x=>x.checked).map(x=>x.dataset.perm)});
   if(a==='removeUser'){if(armed===v){armed='';return team('remove',{email:v})}armed=v}
   if(a==='done')return checkout();
   if(a==='del'){if(armed===v){armed='';return saveMenu(menu.filter(m=>m.id!==v))}armed=v}
@@ -204,14 +252,24 @@ document.addEventListener('click',e=>{
   }
   draw();
 });
-document.addEventListener('input',e=>{const t=e.target;if(t.id==='table')table=t.value;if(t.id==='paid')paid=t.value});
-document.addEventListener('change',e=>{const t=e.target;if(t.id==='vat'){vat=t.checked;draw()}if(t.id==='svc'){svc=t.checked;draw()}});
+document.addEventListener('input',e=>{const t=e.target;if(t.id==='table')table=t.value;if(t.id==='paid')paid=t.value;
+  if(t.id==='cname')cu.name=t.value;
+  if(t.id==='caddr')cu.address=t.value;
+  if(t.id==='cphone'){
+    const old=customer(cu.phone);cu.phone=digits(t.value);const c=customer(cu.phone);
+    if(c){cu.name=c.name;cu.address=c.list[0]}else if(old){cu.name='';cu.address=''}
+    $('#cname').value=cu.name;$('#caddr').value=cu.address;$('#addrs').innerHTML=addrs();
+  }});
+document.addEventListener('change',e=>{const t=e.target;
+  if(t.id==='branch'){local('branch',t.value);last=null;draw()}
+  if(t.id==='rb'){rb=t.value;draw()}
+  if(t.dataset.u){const u=t.dataset.u;team('update',{email:u,branch:[...document.querySelectorAll('select[data-u]')].find(x=>x.dataset.u===u).value,perms:[...document.querySelectorAll('[data-perm][data-u]')].filter(x=>x.dataset.u===u&&x.checked).map(x=>x.dataset.perm)})}if(t.id==='vat'){vat=t.checked;draw()}if(t.id==='svc'){svc=t.checked;draw()}});
 
 if('serviceWorker' in navigator&&location.protocol==='https:')navigator.serviceWorker.register('sw.js');
 draw();
 (async()=>{
   try{db=window.claude?await claude.use('db'):null}catch(e){db=null}
-  if(!db){menu=local('menu')||menu;orders=local('orders')||[];menuReady=true;draw();sync();setInterval(sync,20000);return}
+  if(!db){menu=local('menu')||menu;orders=local('orders')||[];menuReady=true;draw();sync();setInterval(sync,30000);return}
   const fail=()=>say('تعذّر تحميل البيانات. اتأكد من النت وافتح الصفحة تاني.');
   db.doc('pos/menu').onSnapshot(s=>{
     if(s.exists){menu=[...s.data().items];menuReady=true}

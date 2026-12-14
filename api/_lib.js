@@ -2,7 +2,12 @@ import { neon } from '@neondatabase/serverless';
 import { createHmac, randomBytes, scryptSync, timingSafeEqual } from 'node:crypto';
 
 export const db = () => neon(process.env.DATABASE_URL);
-export const users = sql => sql`CREATE TABLE IF NOT EXISTS users (email text PRIMARY KEY, name text NOT NULL, pass text NOT NULL, role text NOT NULL)`;
+export const users = async sql => {
+  await sql`CREATE TABLE IF NOT EXISTS users (email text PRIMARY KEY, name text NOT NULL, pass text NOT NULL, role text NOT NULL)`;
+  await sql`ALTER TABLE users ADD COLUMN IF NOT EXISTS branch text NOT NULL DEFAULT ''`;
+  await sql`ALTER TABLE users ADD COLUMN IF NOT EXISTS perms jsonb NOT NULL DEFAULT '[]'`;
+  await sql`CREATE TABLE IF NOT EXISTS branches (name text PRIMARY KEY)`;
+};
 
 export const same = (a, b) => {
   const x = Buffer.from(String(a)), y = Buffer.from(String(b));
@@ -22,7 +27,7 @@ export async function who(req, sql) {
   const { email, exp } = JSON.parse(Buffer.from(body, 'base64url'));
   if (exp < Date.now()) return null;
   await users(sql);
-  return (await sql`SELECT email, name, role FROM users WHERE email = ${email}`)[0] || null;
+  return (await sql`SELECT email, name, role, branch, perms FROM users WHERE email = ${email}`)[0] || null;
 }
 export function cors(req, res) {
   res.setHeader('Access-Control-Allow-Origin', '*');
