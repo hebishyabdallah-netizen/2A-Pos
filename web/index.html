@@ -88,7 +88,7 @@ function report(){
   d.forEach(o=>o.lines.forEach(l=>best[l.n]=(best[l.n]||0)+l.q));
   return `<div class="ticket"><div class="mute">مبيعات النهارده</div><div class="total">${money(sum(d))}</div><div>${d.length} طلب · كاش ${money(sum(d.filter(o=>o.pay==='كاش')))} · فيزا ${money(sum(d.filter(o=>o.pay==='فيزا')))}</div>
   <h3>الأكثر مبيعًا</h3>${Object.entries(best).sort((a,b)=>b[1]-a[1]).slice(0,5).map(([n,q])=>`<div class="line"><span>${esc(n)}</span><span>${q}</span></div>`).join('')||'<p class="mute">لسه مفيش مبيعات.</p>'}
-  <h3>الفواتير</h3>${d.map(o=>`<div class="line"><span>#${esc(o.no)} ${esc(o.type)} ${esc(o.table)}</span><span>${money(o.total)}</span></div>`).join('')}</div>`;
+  <h3>الفواتير</h3>${d.map(o=>`<div class="line"><span>#${esc(o.no)} ${esc(o.type)} ${esc(o.table)} ${esc(o.by||'')}</span><span>${money(o.total)}</span></div>`).join('')}</div>`;
 }
 
 function editor(){
@@ -96,34 +96,62 @@ function editor(){
   menu.map(m=>`<div class="line"><span>${esc(m.n)} <small class="mute">${esc(m.c)}</small></span><span>${money(m.p)} <button data-a="del" data-v="${esc(m.id)}">${armed===m.id?'تأكيد المسح':'مسح'}</button></span></div>`).join('');
 }
 
-const settings=()=>db?'':`<h3>المزامنة</h3><div class="row"><input id="url" dir="ltr" placeholder="رابط Vercel (للـ APK بس)" value="${esc(local('url')||'')}"><input id="key" type="password" placeholder="كلمة السر POS_KEY" value="${esc(local('key')||'')}"><button class="go" data-a="link">حفظ ومزامنة</button></div><div class="mute">${esc(state)}</div>`;
-
 function draw(){
   const f=document.activeElement?.id,keep={};
-  ['n','p','c','url','key'].forEach(i=>keep[i]=$('#'+i)?.value);
-  $('#nav').innerHTML=[['sale','البيع'],['report','التقرير'],['menu','المنيو']].map(([k,t])=>`<button data-a="tab" data-v="${k}" class="${tab===k?'on':''}">${t}</button>`).join('');
-  $('#view').innerHTML=tab==='sale'?sale():tab==='report'?report():editor()+settings();
-  ['n','p','c','url','key'].forEach(i=>{if($('#'+i)&&keep[i])$('#'+i).value=keep[i]});
+  ['n','p','c','url','le','lp','lk','en'].forEach(i=>keep[i]=$('#'+i)?.value);
+  if(!db&&!session){$('#nav').innerHTML='';$('#view').innerHTML=login();['url','le','lp','lk'].forEach(i=>{if($('#'+i)&&keep[i])$('#'+i).value=keep[i]});if(f)$('#'+f)?.focus();return}
+  $('#nav').innerHTML=(admin()?[['sale','البيع'],['report','التقرير'],['menu','المنيو'],...(db?[]:[['staff','الموظفين']])]:[['sale','البيع']]).map(([k,t])=>`<button data-a="tab" data-v="${k}" class="${tab===k?'on':''}">${t}</button>`).join('')+(db?'':`<button data-a="logout">خروج (${esc(session.name)})</button><small class="mute">${esc(state)}</small>`);
+  $('#view').innerHTML=tab==='sale'?sale():tab==='report'?report():tab==='staff'?staffView():editor();
+  ['n','p','c','url','le','lp','lk','en'].forEach(i=>{if($('#'+i)&&keep[i])$('#'+i).value=keep[i]});
   if(f)$('#'+f)?.focus();
 }
 
-let syncing=false,state='';
+let syncing=false,state='',session=local('session'),staff=[],setup=false;
+const admin=()=>db||session?.role==='admin';
+const base=()=>(local('url')||'').replace(/\/+$/,'');
+function logout(msg){session=null;local('session',null);staff=[];cart={};last=null;tab='sale';draw();say(msg||'')}
+async function api(path,body){
+  if(!base()&&location.protocol==='file:')throw new Error('اكتب رابط الموقع');
+  let res;
+  try{res=await fetch(base()+'/api/'+path,{method:'POST',headers:{'content-type':'application/json',authorization:'Bearer '+(session?.token||'')},body:JSON.stringify(body)})}
+  catch(e){throw new Error('مفيش اتصال')}
+  const d=await res.json().catch(()=>({}));
+  if(res.status===401&&session){logout('سجّل الدخول تاني');throw new Error('')}
+  if(!res.ok)throw new Error(d.error||'السيرفر مش بيرد');
+  return d;
+}
+async function auth(){
+  const f=id=>$('#'+id)?.value.trim()||'';
+  if($('#url'))local('url',f('url'));
+  try{
+    session=await api('auth',{action:setup?'setup':'login',email:f('le'),password:$('#lp').value,key:f('lk')});
+    local('session',session);setup=false;say('');draw();sync();
+  }catch(e){session=null;say(e.message)}
+}
+async function team(action,data){
+  try{staff=(await api('auth',{action,...data})).users;say('');if(action==='add')['en','le','lp'].forEach(i=>{if($('#'+i))$('#'+i).value=''})}catch(e){say(e.message)}
+  draw();
+}
+const input=(id,ph,type='text')=>`<input id="${id}" type="${type}" placeholder="${ph}" style="width:100%;margin-bottom:8px">`;
+const login=()=>`<div class="ticket" style="max-width:360px;margin:auto"><h3>${setup?'إنشاء حساب المدير':'تسجيل الدخول'}</h3>`+
+  (location.protocol==='file:'?`<input id="url" dir="ltr" placeholder="رابط الموقع" value="${esc(base())}" style="margin-bottom:8px">`:'')+
+  input('le','الإيميل','email')+input('lp','الباسورد','password')+(setup?input('lk','مفتاح POS_KEY','password'):'')+
+  `<div class="row"><button class="go" data-a="login">${setup?'إنشاء ودخول':'دخول'}</button><button data-a="setup">${setup?'رجوع':'إعداد المدير'}</button></div></div>`;
+const staffView=()=>`<div style="max-width:420px">`+input('en','اسم الموظف')+input('le','الإيميل','email')+input('lp','الباسورد (8 حروف على الأقل)','password')+`<button class="go" data-a="addUser">إضافة موظف</button></div>`+
+  staff.map(u=>`<div class="line"><span>${esc(u.name)} <small class="mute">${esc(u.email)}</small></span>${u.role==='admin'?'<span>مدير</span>':`<button data-a="removeUser" data-v="${esc(u.email)}">${armed===u.email?'تأكيد المسح':'مسح'}</button>`}</div>`).join('');
 async function sync(){
-  const key=local('key'),url=(local('url')||'').replace(/\/+$/,'');
-  if(db||syncing||!key||(!url&&location.protocol==='file:'))return;
+  if(db||syncing||!session)return;
   syncing=true;
   try{
-    const ts=local('menuTs')||0;
-    const res=await fetch(url+'/api/sync',{method:'POST',headers:{'content-type':'application/json','x-pos-key':key},
-      body:JSON.stringify({orders:orders.filter(o=>!o.sync).slice(0,100).map((o,i)=>(o.id=o.id||'o'+o.ts+'-'+i,o)),menu:ts?{ts,items:menu}:null})});
-    if(!res.ok)throw new Error(res.status===401?'كلمة السر غلط':'السيرفر مش بيرد');
-    const d=await res.json(),got=new Set(d.orders.map(o=>o.id));
+    const ts=admin()?local('menuTs')||0:0;
+    const d=await api('sync',{orders:orders.filter(o=>!o.sync).slice(0,100).map((o,i)=>(o.id=o.id||'o'+o.ts+'-'+i,o)),menu:ts?{ts,items:menu}:null});
+    const got=new Set(d.orders.map(o=>o.id));
     orders=[...d.orders.map(o=>({...o,sync:true})),...orders.filter(o=>!o.sync&&!got.has(o.id))].sort((a,b)=>b.ts-a.ts);
     local('orders',orders);
-    if(d.menu&&d.menu.ts>=(local('menuTs')||0)){menu=d.menu.items;local('menu',menu);local('menuTs',d.menu.ts)}
+    if(d.menu&&(!admin()||d.menu.ts>=ts)){menu=d.menu.items;local('menu',menu);local('menuTs',d.menu.ts)}
     state='آخر مزامنة '+new Date().toLocaleTimeString('ar-EG');
-  }catch(e){state='المزامنة فشلت: '+(e.message==='Failed to fetch'?'مفيش اتصال':e.message)}
-  syncing=false;draw();
+  }catch(e){state='المزامنة فشلت: '+e.message}
+  syncing=false;if(session)draw();
 }
 
 async function saveMenu(next){
@@ -138,7 +166,7 @@ async function saveMenu(next){
 async function checkout(){
   const c=calc(),got=paid===''?c.total:Number(paid);
   if(pay==='كاش'&&!(got>=c.total)){say('المبلغ المدفوع أقل من الإجمالي.');return}
-  const o={id:'o'+Date.now()+Math.random().toString(36).slice(2,8),ts:Date.now(),no:today().length+1,type,table:type==='صالة'?table:'',pay,lines:c.lines.map(({n,p,q})=>({n,p,q})),s:c.s,t:c.t,total:c.total,change:pay==='كاش'?got-c.total:0};
+  const o={by:session?.name||'',id:'o'+Date.now()+Math.random().toString(36).slice(2,8),ts:Date.now(),no:today().length+1,type,table:type==='صالة'?table:'',pay,lines:c.lines.map(({n,p,q})=>({n,p,q})),s:c.s,t:c.t,total:c.total,change:pay==='كاش'?got-c.total:0};
   busy=true;draw();
   try{
     if(db)await db.doc('orders/o'+o.ts+Math.random().toString(36).slice(2,6)).set(o);
@@ -151,7 +179,7 @@ async function checkout(){
 document.addEventListener('click',e=>{
   const b=e.target.closest('[data-a]');if(!b)return;
   const a=b.dataset.a,v=b.dataset.v;
-  if(a!=='del')armed='';
+  if(a!=='del'&&a!=='removeUser')armed='';
   if(a==='tab')tab=v;
   if(a==='cat')cat=v;
   if(a==='type')type=v;
@@ -160,7 +188,12 @@ document.addEventListener('click',e=>{
   if(a==='sub'&&--cart[v]<1)delete cart[v];
   if(a==='clear'){cart={};paid=''}
   if(a==='new')last=null;
-  if(a==='link'){local('url',$('#url').value.trim());local('key',$('#key').value);sync()}
+  if(a==='login')return auth();
+  if(a==='setup'){setup=!setup;say('')}
+  if(a==='logout')return logout();
+  if(a==='tab'&&v==='staff')team('list');
+  if(a==='addUser')return team('add',{name:$('#en').value.trim(),email:$('#le').value,password:$('#lp').value});
+  if(a==='removeUser'){if(armed===v){armed='';return team('remove',{email:v})}armed=v}
   if(a==='done')return checkout();
   if(a==='del'){if(armed===v){armed='';return saveMenu(menu.filter(m=>m.id!==v))}armed=v}
   if(a==='addItem'){
