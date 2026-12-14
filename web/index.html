@@ -96,20 +96,41 @@ function editor(){
   menu.map(m=>`<div class="line"><span>${esc(m.n)} <small class="mute">${esc(m.c)}</small></span><span>${money(m.p)} <button data-a="del" data-v="${esc(m.id)}">${armed===m.id?'تأكيد المسح':'مسح'}</button></span></div>`).join('');
 }
 
+const settings=()=>db?'':`<h3>المزامنة</h3><div class="row"><input id="url" dir="ltr" placeholder="رابط Vercel (للـ APK بس)" value="${esc(local('url')||'')}"><input id="key" type="password" placeholder="كلمة السر POS_KEY" value="${esc(local('key')||'')}"><button class="go" data-a="link">حفظ ومزامنة</button></div><div class="mute">${esc(state)}</div>`;
+
 function draw(){
   const f=document.activeElement?.id,keep={};
-  ['n','p','c'].forEach(i=>keep[i]=$('#'+i)?.value);
+  ['n','p','c','url','key'].forEach(i=>keep[i]=$('#'+i)?.value);
   $('#nav').innerHTML=[['sale','البيع'],['report','التقرير'],['menu','المنيو']].map(([k,t])=>`<button data-a="tab" data-v="${k}" class="${tab===k?'on':''}">${t}</button>`).join('');
-  $('#view').innerHTML=tab==='sale'?sale():tab==='report'?report():editor();
-  ['n','p','c'].forEach(i=>{if($('#'+i)&&keep[i])$('#'+i).value=keep[i]});
+  $('#view').innerHTML=tab==='sale'?sale():tab==='report'?report():editor()+settings();
+  ['n','p','c','url','key'].forEach(i=>{if($('#'+i)&&keep[i])$('#'+i).value=keep[i]});
   if(f)$('#'+f)?.focus();
+}
+
+let syncing=false,state='';
+async function sync(){
+  const key=local('key'),url=(local('url')||'').replace(/\/+$/,'');
+  if(db||syncing||!key||(!url&&location.protocol==='file:'))return;
+  syncing=true;
+  try{
+    const ts=local('menuTs')||0;
+    const res=await fetch(url+'/api/sync',{method:'POST',headers:{'content-type':'application/json','x-pos-key':key},
+      body:JSON.stringify({orders:orders.filter(o=>!o.sync).slice(0,100).map((o,i)=>(o.id=o.id||'o'+o.ts+'-'+i,o)),menu:ts?{ts,items:menu}:null})});
+    if(!res.ok)throw new Error(res.status===401?'كلمة السر غلط':'السيرفر مش بيرد');
+    const d=await res.json(),got=new Set(d.orders.map(o=>o.id));
+    orders=[...d.orders.map(o=>({...o,sync:true})),...orders.filter(o=>!o.sync&&!got.has(o.id))].sort((a,b)=>b.ts-a.ts);
+    local('orders',orders);
+    if(d.menu&&d.menu.ts>=(local('menuTs')||0)){menu=d.menu.items;local('menu',menu);local('menuTs',d.menu.ts)}
+    state='آخر مزامنة '+new Date().toLocaleTimeString('ar-EG');
+  }catch(e){state='المزامنة فشلت: '+(e.message==='Failed to fetch'?'مفيش اتصال':e.message)}
+  syncing=false;draw();
 }
 
 async function saveMenu(next){
   if(!menuReady){say('المنيو لسه بيحمّل، جرّب تاني بعد لحظة.');return}
   try{
-    if(db)await db.doc('pos/menu').set({items:next});else local('menu',next);
-    menu=next;say('');
+    if(db)await db.doc('pos/menu').set({items:next});else{local('menu',next);local('menuTs',Date.now())}
+    menu=next;say('');sync();
   }catch(e){say('المنيو ما اتحفظش. جرّب تاني.')}
   draw();
 }
@@ -117,11 +138,11 @@ async function saveMenu(next){
 async function checkout(){
   const c=calc(),got=paid===''?c.total:Number(paid);
   if(pay==='كاش'&&!(got>=c.total)){say('المبلغ المدفوع أقل من الإجمالي.');return}
-  const o={ts:Date.now(),no:today().length+1,type,table:type==='صالة'?table:'',pay,lines:c.lines.map(({n,p,q})=>({n,p,q})),s:c.s,t:c.t,total:c.total,change:pay==='كاش'?got-c.total:0};
+  const o={id:'o'+Date.now()+Math.random().toString(36).slice(2,8),ts:Date.now(),no:today().length+1,type,table:type==='صالة'?table:'',pay,lines:c.lines.map(({n,p,q})=>({n,p,q})),s:c.s,t:c.t,total:c.total,change:pay==='كاش'?got-c.total:0};
   busy=true;draw();
   try{
     if(db)await db.doc('orders/o'+o.ts+Math.random().toString(36).slice(2,6)).set(o);
-    else{orders=[o,...orders];local('orders',orders)}
+    else{orders=[o,...orders];local('orders',orders);sync()}
     last=o;cart={};paid='';table='';say('');
   }catch(e){say('الفاتورة ما اتحفظتش. دوس تحصيل تاني.')}
   busy=false;draw();
@@ -139,6 +160,7 @@ document.addEventListener('click',e=>{
   if(a==='sub'&&--cart[v]<1)delete cart[v];
   if(a==='clear'){cart={};paid=''}
   if(a==='new')last=null;
+  if(a==='link'){local('url',$('#url').value.trim());local('key',$('#key').value);sync()}
   if(a==='done')return checkout();
   if(a==='del'){if(armed===v){armed='';return saveMenu(menu.filter(m=>m.id!==v))}armed=v}
   if(a==='addItem'){
@@ -156,7 +178,7 @@ if('serviceWorker' in navigator&&location.protocol==='https:')navigator.serviceW
 draw();
 (async()=>{
   try{db=window.claude?await claude.use('db'):null}catch(e){db=null}
-  if(!db){menu=local('menu')||menu;orders=local('orders')||[];menuReady=true;draw();return}
+  if(!db){menu=local('menu')||menu;orders=local('orders')||[];menuReady=true;draw();sync();setInterval(sync,20000);return}
   const fail=()=>say('تعذّر تحميل البيانات. اتأكد من النت وافتح الصفحة تاني.');
   db.doc('pos/menu').onSnapshot(s=>{
     if(s.exists){menu=[...s.data().items];menuReady=true}
