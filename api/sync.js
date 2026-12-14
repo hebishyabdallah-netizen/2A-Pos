@@ -19,6 +19,17 @@ export default async function handler(req, res) {
         await sql`INSERT INTO customers VALUES (${c.phone}, ${c.name}, ${JSON.stringify([c.address])}::jsonb)
           ON CONFLICT (phone) DO UPDATE SET name = EXCLUDED.name, addresses = (customers.addresses - ${c.address}::text) || EXCLUDED.addresses`;
     }
+    await sql`CREATE TABLE IF NOT EXISTS moves (id text PRIMARY KEY, ts bigint NOT NULL, data jsonb NOT NULL)`;
+    const cash = boss || me.perms.includes('money');
+    if (cash) for (const m of req.body.moves || []) {
+      if (!boss) m.branch = me.branch;
+      await sql`INSERT INTO moves VALUES (${m.id}, ${m.ts}, ${JSON.stringify(m)}) ON CONFLICT (id) DO NOTHING`;
+    }
+    const totals = cash ? await sql`SELECT branch, pay, SUM(v)::float AS v FROM (
+        SELECT COALESCE(data->>'branch', '') AS branch, data->>'pay' AS pay, (data->>'total')::numeric AS v FROM orders
+        UNION ALL SELECT COALESCE(data->>'branch', ''), data->>'pay', (data->>'amount')::numeric FROM moves
+      ) t WHERE (${boss} OR branch = ${me.branch}) GROUP BY branch, pay` : [];
+    const moves = cash ? (await sql`SELECT data FROM moves WHERE (${boss} OR COALESCE(data->>'branch', '') = ${me.branch}) ORDER BY ts DESC LIMIT 200`).map(r => r.data) : [];
     const customers = await sql`SELECT phone, name, addresses FROM customers LIMIT 5000`;
     if (menu && (boss || me.perms.includes('menu')))
       await sql`INSERT INTO menu VALUES (1, ${menu.ts}, ${JSON.stringify(menu.items)})
@@ -27,7 +38,7 @@ export default async function handler(req, res) {
     const rows = await sql`SELECT data FROM orders WHERE ts > ${since} AND (${boss} OR COALESCE(data->>'branch', '') = ${me.branch}) ORDER BY ts DESC LIMIT 3000`;
     const branches = (await sql`SELECT name FROM branches ORDER BY name`).map(r => r.name);
     const m = await sql`SELECT ts, items FROM menu WHERE id = 1`;
-    res.json({ me, branches, customers, orders: rows.map(r => r.data), menu: m[0] ? { ts: Number(m[0].ts), items: m[0].items } : null });
+    res.json({ me, branches, customers, totals, moves, orders: rows.map(r => r.data), menu: m[0] ? { ts: Number(m[0].ts), items: m[0].items } : null });
   } catch (e) {
     console.error(e);
     res.status(500).end();
