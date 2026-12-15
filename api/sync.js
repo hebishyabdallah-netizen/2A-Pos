@@ -9,7 +9,7 @@ export default async function handler(req, res) {
     await sql`CREATE TABLE IF NOT EXISTS orders (id text PRIMARY KEY, ts bigint NOT NULL, data jsonb NOT NULL)`;
     await sql`CREATE TABLE IF NOT EXISTS menu (id int PRIMARY KEY, ts bigint NOT NULL, items jsonb NOT NULL)`;
     await sql`ALTER TABLE menu ADD COLUMN IF NOT EXISTS fees jsonb`;
-    const { orders = [], menu } = req.body || {};
+    const { orders = [], menu, known = 0 } = req.body || {};
     const boss = me.role === 'admin';
     if (!boss) for (const o of orders) o.branch = me.branch;
     await sql`CREATE TABLE IF NOT EXISTS customers (phone text PRIMARY KEY, name text NOT NULL, addresses jsonb NOT NULL)`;
@@ -41,7 +41,7 @@ export default async function handler(req, res) {
     const rows = await sql`SELECT data FROM orders WHERE ts > ${since} AND (${boss} OR COALESCE(data->>'branch', '') = ${me.branch}) ORDER BY ts DESC LIMIT 3000`;
     const branches = (await sql`SELECT name FROM branches ORDER BY name`).map(r => r.name);
     const m = await sql`SELECT ts, items, fees FROM menu WHERE id = 1`;
-    res.json({ me, branches, customers, totals, moves, orders: rows.map(r => r.data), menu: m[0] ? { ts: Number(m[0].ts), items: m[0].items, fees: m[0].fees } : null });
+    res.json({ me, branches, customers, totals, moves, orders: rows.map(r => r.data), menu: m[0] && Number(m[0].ts) > Number(known) ? { ts: Number(m[0].ts), items: m[0].items, fees: m[0].fees } : null });
   } catch (e) {
     console.error(e);
     res.status(500).end();
