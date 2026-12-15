@@ -8,6 +8,7 @@ export default async function handler(req, res) {
     if (!me) return res.status(401).end();
     await sql`CREATE TABLE IF NOT EXISTS orders (id text PRIMARY KEY, ts bigint NOT NULL, data jsonb NOT NULL)`;
     await sql`CREATE TABLE IF NOT EXISTS menu (id int PRIMARY KEY, ts bigint NOT NULL, items jsonb NOT NULL)`;
+    await sql`ALTER TABLE menu ADD COLUMN IF NOT EXISTS fees jsonb`;
     const { orders = [], menu } = req.body || {};
     const boss = me.role === 'admin';
     if (!boss) for (const o of orders) o.branch = me.branch;
@@ -34,13 +35,13 @@ export default async function handler(req, res) {
     const moves = cash ? (await sql`SELECT data FROM moves WHERE (${boss} OR COALESCE(data->>'branch', '') = ${me.branch}) ORDER BY ts DESC LIMIT 200`).map(r => r.data) : [];
     const customers = await sql`SELECT phone, name, addresses FROM customers LIMIT 5000`;
     if (menu && (boss || me.perms.includes('menu')))
-      await sql`INSERT INTO menu VALUES (1, ${menu.ts}, ${JSON.stringify(menu.items)})
-        ON CONFLICT (id) DO UPDATE SET ts = EXCLUDED.ts, items = EXCLUDED.items WHERE EXCLUDED.ts > menu.ts`;
+      await sql`INSERT INTO menu (id, ts, items, fees) VALUES (1, ${menu.ts}, ${JSON.stringify(menu.items)}, ${JSON.stringify(menu.fees ?? null)})
+        ON CONFLICT (id) DO UPDATE SET ts = EXCLUDED.ts, items = EXCLUDED.items, fees = EXCLUDED.fees WHERE EXCLUDED.ts > menu.ts`;
     const since = boss || me.perms.includes('report') ? 0 : Date.now() - 2 * 864e5;
     const rows = await sql`SELECT data FROM orders WHERE ts > ${since} AND (${boss} OR COALESCE(data->>'branch', '') = ${me.branch}) ORDER BY ts DESC LIMIT 3000`;
     const branches = (await sql`SELECT name FROM branches ORDER BY name`).map(r => r.name);
-    const m = await sql`SELECT ts, items FROM menu WHERE id = 1`;
-    res.json({ me, branches, customers, totals, moves, orders: rows.map(r => r.data), menu: m[0] ? { ts: Number(m[0].ts), items: m[0].items } : null });
+    const m = await sql`SELECT ts, items, fees FROM menu WHERE id = 1`;
+    res.json({ me, branches, customers, totals, moves, orders: rows.map(r => r.data), menu: m[0] ? { ts: Number(m[0].ts), items: m[0].items, fees: m[0].fees } : null });
   } catch (e) {
     console.error(e);
     res.status(500).end();
