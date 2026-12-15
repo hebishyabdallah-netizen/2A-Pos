@@ -102,9 +102,9 @@ function sale(){
   const c=calc(),pc=payCalc(c.total),total=r2(c.total+pc.fee),cats=['الكل',...new Set(menu.map(m=>m.c))];
   const items=menu.filter(m=>cat==='الكل'||m.c===cat).map(m=>`<button class="item" data-a="add" data-v="${esc(m.id)}"><span>${esc(m.n)}${m.combo?'<br><small class="mute">'+m.combo.map(x=>esc(x.q+'× '+x.n)).join(' + ')+'</small>':''}</span><b>${money(m.p)}</b></button>`).join('');
   const cashAmt=r2(pc.rows.filter(x=>x.m==='كاش').reduce((a,x)=>a+x.amt,0)),g=given===''?null:Number(digitsDot(given));
-  const payRows=parts.map((p,i)=>`<div class="prow"><select data-pm="${i}">${opts(PAYS,p.m)}</select>`+(p.m==='محفظة'?`<select data-ps="${i}">${opts(WALLETS,p.src)}</select>`:'')+
+  const payRows=parts.map((p,i)=>`<div class="prow"><select data-pm="${i}">${opts(PAYS,p.m)}</select>`+(p.m==='محفظة'?`<select data-ps="${i}">${opts(wallets(),p.src)}</select>`:'')+
     `<input id="pa${i}" data-pi="${i}" inputmode="decimal" placeholder="${pc.rows[i].amt?esc(pc.rows[i].amt):'المبلغ'}" value="${esc(p.amt)}">`+(parts.length>1?`<button data-a="delPart" data-v="${i}" aria-label="شيل">✕</button>`:'')+`</div>`+
-    (pc.rows[i].fee?`<div class="mute fee">عمولة تحويل من ${esc(p.src)}: ${money(pc.rows[i].fee)}</div>`:'')).join('');
+    (p.m==='محفظة'&&addFee&&pc.rows[i].amt>0?`<div class="prow"><span class="mute" style="flex:1;align-self:center">عمولة ${esc(p.src)} (عدّلها لو مختلفة)</span><input id="pf${i}" data-pf="${i}" inputmode="decimal" placeholder="${pc.rows[i].fee}" value="${esc(p.feeOv||'')}" style="max-width:90px;flex:0 0 90px"></div>`:'')).join('');
   const ticket=
   (session?.role==='admin'&&branches.length?`<select id="branch">${opts(branches,myBranch())}</select>`:myBranch()?`<div class="mute">فرع ${esc(myBranch())}</div>`:'')+
   `<div class="row" style="margin-top:8px">${chips(['صالة','تيك أواي','دليفري'],type,'type')}</div>`+
@@ -158,13 +158,13 @@ function editor(){
 function draw(){
   const cq={};document.querySelectorAll('[data-cq]').forEach(x=>cq[x.dataset.cq]=x.value);
   const f=document.activeElement?.id,pos=document.activeElement?.selectionStart,keep={};
-  ['n','p','c','url','le','lp','lk','en','bn','mamt','mnote','cn','cp'].forEach(i=>keep[i]=$('#'+i)?.value);
+  ['n','p','c','url','le','lp','lk','en','bn','mamt','mnote','cn','cp','wn','wf','wp','wmin','wmax'].forEach(i=>keep[i]=$('#'+i)?.value);
   if(!db&&!session){$('#nav').innerHTML='';$('#view').innerHTML=login();['url','le','lp','lk'].forEach(i=>{if($('#'+i)&&keep[i])$('#'+i).value=keep[i]});if(f)$('#'+f)?.focus();return}
   const tabs=[['sale','البيع'],...(can('report')?[['report','التقرير']]:[]),...(can('menu')?[['menu','المنيو']]:[]),...(!db&&(can('money')||can('menu'))?[...(can('money')?[['money','الخزنة']]:[]),['wallets','المحافظ']]:[]),...(admin()&&!db?[['staff','الموظفين والفروع']]:[])];
   if(!tabs.some(t=>t[0]===tab))tab='sale';
   $('#nav').innerHTML='<span class="brand">🧾 '+esc(SHOP)+'</span>'+tabs.map(([k,t])=>`<button data-a="tab" data-v="${k}" class="${tab===k?'on':''}">${t}</button>`).join('')+(db?'':`<button data-a="logout">خروج (${esc(session.name)})</button><small class="mute">${esc(state)}</small>`);
   $('#view').innerHTML=tab==='sale'?sale():tab==='report'?report():tab==='money'?treasury():tab==='wallets'?walletsView():tab==='staff'?staffView():editor();
-  ['n','p','c','url','le','lp','lk','en','bn','mamt','mnote','cn','cp'].forEach(i=>{if($('#'+i)&&keep[i])$('#'+i).value=keep[i]});
+  ['n','p','c','url','le','lp','lk','en','bn','mamt','mnote','cn','cp','wn','wf','wp','wmin','wmax'].forEach(i=>{if($('#'+i)&&keep[i])$('#'+i).value=keep[i]});
   document.querySelectorAll('[data-cq]').forEach(x=>{if(cq[x.dataset.cq])x.value=cq[x.dataset.cq]});
   if(f){const x=$('#'+f);x?.focus();try{x.setSelectionRange(pos,pos)}catch(e){}}
 }
@@ -184,11 +184,11 @@ function treasury(){
 const walletsView=()=>{
   const ed=can('menu'),num=(w,k,v,u)=>`<input data-fw="${esc(w)}" data-k="${k}" inputmode="decimal" value="${esc(v)}" style="width:80px"> ${u}`;
   return `<div class="box"><h3>المحافظ الإلكترونية في مصر</h3><p class="mute">عمولة تحويل العميل من محفظته لمحفظة المحل. الأرقام الافتراضية تقديرية من مصادر منشورة وليست نص لائحة رسمية، فراجعها مع شركتك.</p><table><tr><th>محفظة العميل</th><th>العمولة</th></tr>`+
-  WALLETS.map(w=>{const f=FEES[w]||DEFAULT_FEES[w];
+  wallets().map(w=>{const f=FEES[w]||DEFAULT_FEES[w]||XNET;
     if(!ed)return `<tr><td>${esc(w)}</td><td>${feeText(w)}</td></tr>`;
     return `<tr><td>${esc(w)}</td><td><select data-fw="${esc(w)}" data-k="t" style="width:110px"><option value="flat" ${f.flat!=null?'selected':''}>ثابتة</option><option value="pct" ${f.flat==null?'selected':''}>نسبة</option></select> `+
-      (f.flat!=null?num(w,'flat',f.flat,'ج.م'):num(w,'pct',r2(f.pct*100),'%')+' أدنى '+num(w,'min',f.min,'ج')+' أقصى '+num(w,'max',f.max,'ج'))+`</td></tr>`}).join('')+
-  `</table>${ed?'<div class="row" style="margin-top:8px"><button data-a="resetFees">رجوع للأرقام الافتراضية</button></div>':''}<p class="mute">أول تحويل مجاني في الشهر مش محسوب لأن البرنامج مبيعرفش تاريخ تحويلات العميل. إنستا باي بيتحسب بدون عمولة.</p></div>`;
+      (f.flat!=null?num(w,'flat',f.flat,'ج.م'):num(w,'pct',r2(f.pct*100),'%')+' أدنى '+num(w,'min',f.min,'ج')+' أقصى '+num(w,'max',f.max,'ج'))+` <button data-a="delWallet" data-v="${esc(w)}">${armed===w?'تأكيد المسح':'مسح'}</button></td></tr>`}).join('')+
+  `</table>${ed?`<div class="box" style="margin-top:10px"><h3>إضافة محفظة</h3><input id="wn" placeholder="اسم المحفظة" style="margin-bottom:8px"><div class="row"><input id="wf" inputmode="decimal" placeholder="عمولة ثابتة (ج.م)"><span>أو</span><input id="wp" inputmode="decimal" placeholder="نسبة %"></div><div class="row"><input id="wmin" inputmode="decimal" placeholder="أقل عمولة (للنسبة)"><input id="wmax" inputmode="decimal" placeholder="أكتر عمولة (للنسبة)"></div><button class="go" data-a="addWallet">إضافة المحفظة</button></div>`:''}${ed?'<div class="row" style="margin-top:8px"><button data-a="resetFees">رجوع للأرقام الافتراضية</button></div>':''}<p class="mute">أول تحويل مجاني في الشهر مش محسوب لأن البرنامج مبيعرفش تاريخ تحويلات العميل. إنستا باي بيتحسب بدون عمولة.</p></div>`;
 };
 function addMove(){
   const v=Number(digitsDot($('#mamt').value)),note=$('#mnote').value.trim();
@@ -200,10 +200,11 @@ const nameKey=n=>String(n).trim().replace(/\s+/g,' ').toLowerCase();
 const SHOP='اسم المطعم';
 const PAYS=['كاش','فيزا','محفظة','انستا باي'];
 const normM=m=>m==='فودافون كاش'?'محفظة':m;
-const WALLETS=['فودافون كاش','اتصالات كاش','أورانج كاش','وي باي','الأهلي كاش','بنك مصر موبايل','محفظة أخرى'];
+
 const XNET={pct:.005,min:1,max:15};
 const DEFAULT_FEES={'فودافون كاش':{flat:1},'اتصالات كاش':XNET,'أورانج كاش':XNET,'وي باي':XNET,'الأهلي كاش':XNET,'بنك مصر موبايل':XNET,'محفظة أخرى':XNET};
 let FEES=local('fees')||DEFAULT_FEES,disc={kind:'pct',val:''};
+const wallets=()=>Object.keys(FEES);
 const r2=n=>Math.round(n*100)/100;
 const fee=(src,a)=>{const f=FEES[src]||DEFAULT_FEES[src]||XNET;return r2(f.flat!=null?f.flat:Math.min(Math.max(a*f.pct,f.min),f.max))};
 const feeText=w=>{const f=FEES[w]||DEFAULT_FEES[w];return f.flat!=null?f.flat+' جنيه ثابت':`${r2(f.pct*100)}% (أقل شيء ${f.min} وأكتر شيء ${f.max} جنيه)`};
@@ -214,7 +215,7 @@ function payCalc(bill){
   const rest=r2(bill-parts.reduce((a,p)=>a+(p.amt===''?0:num(p.amt)),0));let used=false;
   const rows=parts.map(p=>{
     const amt=p.amt===''?(used?0:(used=true,Math.max(rest,0))):num(p.amt);
-    return{...p,amt:r2(amt),fee:p.m==='محفظة'&&addFee&&amt>0?fee(p.src,amt):0};
+    return{...p,amt:r2(amt),fee:p.m==='محفظة'&&addFee&&amt>0?((p.feeOv??'')!==''?r2(num(p.feeOv)):fee(p.src,amt)):0};
   });
   return{rows,fee:r2(rows.reduce((a,x)=>a+x.fee,0)),left:r2(bill-rows.reduce((a,x)=>a+x.amt,0))};
 }
@@ -328,11 +329,20 @@ async function checkout(){
 document.addEventListener('click',e=>{
   const b=e.target.closest('[data-a]');if(!b)return;
   const a=b.dataset.a,v=b.dataset.v;
-  if(a!=='del'&&a!=='removeUser'&&a!=='removeBranch')armed='';
+  if(a!=='del'&&a!=='removeUser'&&a!=='removeBranch'&&a!=='delWallet')armed='';
   if(a==='tab')tab=v;
   if(a==='cat')cat=v;
   if(a==='type')type=v;
   if(a==='resetFees')return saveFees(DEFAULT_FEES);
+  if(a==='delWallet'){if(armed===v){armed='';if(wallets().length<2){say('لازم تفضل محفظة واحدة على الأقل.');return draw()}const n={...FEES};delete n[v];return saveFees(n)}armed=v}
+  if(a==='addWallet'){
+    const n=$('#wn').value.trim(),f=$('#wf').value.trim(),pc=Number(digitsDot($('#wp').value)),mn=Number(digitsDot($('#wmin').value))||0,mx=Number(digitsDot($('#wmax').value))||1e6;
+    const cfg=f!==''?{flat:Number(digitsDot(f))}:{pct:pc/100,min:mn,max:mx};
+    if(!n||Object.values(cfg).some(x=>!(x>=0))||(f===''&&!(pc>0))||cfg.max<cfg.min){say('اكتب اسم المحفظة وعمولة صحيحة (ثابتة أو نسبة).');return}
+    if(wallets().some(w=>nameKey(w)===nameKey(n))){say('المحفظة دي موجودة.');return}
+    ['wn','wf','wp','wmin','wmax'].forEach(i=>$('#'+i).value='');
+    return saveFees({...FEES,[n]:cfg});
+  }
   if(a==='addPart')parts.push({m:'كاش',src:'فودافون كاش',amt:''});
   if(a==='delPart')parts.splice(v,1);
   if(a==='print')return printNow();
@@ -378,6 +388,7 @@ document.addEventListener('click',e=>{
 });
 document.addEventListener('input',e=>{const t=e.target;if(t.id==='table')table=t.value;if(t.id==='paid'){given=t.value;draw()}
   if(t.id==='dv'){disc.val=t.value;draw()}
+  if(t.dataset.pf!==undefined){parts[t.dataset.pf].feeOv=t.value;draw()}
   if(t.dataset.pi!==undefined){parts[t.dataset.pi].amt=t.value;draw()}
   if(t.id==='cname')cu.name=t.value;
   if(t.id==='caddr')cu.address=t.value;
@@ -399,8 +410,8 @@ document.addEventListener('change',e=>{const t=e.target;
     if(Object.values(cfg).some(v=>isNaN(v))||(cfg.max<cfg.min)){say('اكتب أرقام صحيحة (الأقصى لا يقل عن الأدنى).');draw();return}
     saveFees({...FEES,[w]:cfg});
   }
-  if(t.dataset.pm!==undefined){parts[t.dataset.pm].m=t.value;draw()}
-  if(t.dataset.ps!==undefined){parts[t.dataset.ps].src=t.value;draw()}
+  if(t.dataset.pm!==undefined){parts[t.dataset.pm].m=t.value;parts[t.dataset.pm].feeOv='';draw()}
+  if(t.dataset.ps!==undefined){parts[t.dataset.ps].src=t.value;parts[t.dataset.ps].feeOv='';draw()}
   if(t.id==='addfee'){addFee=t.checked;draw()}
   if(t.dataset.u){const u=t.dataset.u;team('update',{email:u,branch:[...document.querySelectorAll('select[data-u]')].find(x=>x.dataset.u===u).value,perms:[...document.querySelectorAll('[data-perm][data-u]')].filter(x=>x.dataset.u===u&&x.checked).map(x=>x.dataset.perm)})}if(t.id==='vat'){vat=t.checked;draw()}if(t.id==='svc'){svc=t.checked;draw()}});
 
