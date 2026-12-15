@@ -26,8 +26,10 @@ export default async function handler(req, res) {
       await sql`INSERT INTO moves VALUES (${m.id}, ${m.ts}, ${JSON.stringify(m)}) ON CONFLICT (id) DO NOTHING`;
     }
     const totals = cash ? await sql`SELECT branch, pay, SUM(v)::float AS v FROM (
-        SELECT COALESCE(data->>'branch', '') AS branch, data->>'pay' AS pay, (data->>'total')::numeric AS v FROM orders
-        UNION ALL SELECT COALESCE(data->>'branch', ''), data->>'pay', (data->>'amount')::numeric FROM moves
+        SELECT COALESCE(o.data->>'branch', '') AS branch,
+          CASE WHEN x->>'m' = 'فودافون كاش' THEN 'محفظة' ELSE x->>'m' END AS pay, (x->>'amt')::numeric AS v
+          FROM orders o, jsonb_array_elements(COALESCE(o.data->'pays', jsonb_build_array(jsonb_build_object('m', o.data->>'pay', 'amt', o.data->'total')))) x
+        UNION ALL SELECT COALESCE(data->>'branch', ''), CASE WHEN data->>'pay' = 'فودافون كاش' THEN 'محفظة' ELSE data->>'pay' END, (data->>'amount')::numeric FROM moves
       ) t WHERE (${boss} OR branch = ${me.branch}) GROUP BY branch, pay` : [];
     const moves = cash ? (await sql`SELECT data FROM moves WHERE (${boss} OR COALESCE(data->>'branch', '') = ${me.branch}) ORDER BY ts DESC LIMIT 200`).map(r => r.data) : [];
     const customers = await sql`SELECT phone, name, addresses FROM customers LIMIT 5000`;
